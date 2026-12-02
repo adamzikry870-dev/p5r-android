@@ -514,6 +514,16 @@ bool make_surface() {
     uint64_t surface = 0;
     if (!check(VkResult(plat::vulkan_create_surface(g_instance, g_window, &surface, g_gipa)), "surface")) return false;
     g_surface = reinterpret_cast<VkSurfaceKHR>(surface);
+#if defined(__ANDROID__)
+    // Do not ask for the surface's formats on Android. Android 15's loader answers vkGetPhysicalDeviceSurfaceFormatsKHR
+    // by asking gralloc about five formats; on Adreno 730 + MIUI two of them (0x38, 0x3b) are unknown to that gralloc,
+    // which leaves its BufferManager lock held. The next vkCreateSwapchainKHR (on the present thread) then waits on that
+    // lock forever: black screen at frame 0, silent audio, no crash. Android surfaces always offer RGBA8 with
+    // SRGB_NONLINEAR, and that is the format this path picked anyway, so use it directly and never ask.
+    // Same fix as automobililamborghini-recomp #365 (confirmed on the same Xiaomi / Adreno 730 / Android 15).
+    g_sc_format = VK_FORMAT_R8G8B8A8_UNORM;
+    log("nvn/vk: surface: Android, swapchain format %d (gralloc format query skipped)", int(g_sc_format));
+#else
     uint32_t n = 0;
     p_vkGetPhysicalDeviceSurfaceFormatsKHR(g_physical, g_surface, &n, nullptr);
     std::vector<VkSurfaceFormatKHR> formats(n);
@@ -528,6 +538,7 @@ bool make_surface() {
                   : n                                  ? formats[0].format
                                                        : VK_FORMAT_B8G8R8A8_UNORM;
     log("nvn/vk: surface: %u formats offered, swapchain format %d", n, int(g_sc_format));
+#endif
     return true;
 }
 
