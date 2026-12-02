@@ -82,3 +82,10 @@ jobs:
           name: p5r-apk-nce
           path: private/p5r/apk_nce/p5r.apk
           if-no-files-found: error
+
+      # The unstripped library: its .symtab maps a crash report's libp5r.so offsets to functions.
+      - uses: actions/upload-artifact@v4
+        with:
+          name: p5r-libp5r-unstripped
+          path: private/p5r/ba_nce/libp5r.so
+          if-no-files-found: warn
