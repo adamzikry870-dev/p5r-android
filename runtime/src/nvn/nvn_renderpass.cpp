@@ -30,7 +30,20 @@ struct FramebufferKey {
     VkRenderPass pass = VK_NULL_HANDLE;  // the compatible one
     VkImageView views[9] = {};
     uint32_t count = 0, width = 0, height = 0;
-    bool operator<(const FramebufferKey& o) const { return std::memcmp(this, &o, sizeof *this) < 0; }
+    // Not memcmp over the struct: its trailing padding is indeterminate, so two keys for the same pass, views and
+    // extent compared unequal and the same view got a new framebuffer per pass (docs/PATCH-NOTES.md). The views array
+    // itself is always fully initialized, so memcmp on it alone is fine.
+    bool operator==(const FramebufferKey& o) const {
+        return pass == o.pass && count == o.count && width == o.width && height == o.height &&
+               std::memcmp(views, o.views, sizeof views) == 0;
+    }
+    bool operator<(const FramebufferKey& o) const {
+        if (pass != o.pass) return pass < o.pass;
+        if (width != o.width) return width < o.width;
+        if (height != o.height) return height < o.height;
+        if (count != o.count) return count < o.count;
+        return std::memcmp(views, o.views, sizeof views) < 0;
+    }
 };
 std::map<FramebufferKey, VkFramebuffer> g_framebuffers;
 uint64_t g_framebuffers_made = 0;
@@ -185,7 +198,7 @@ void begin_render_pass(VkCommandBuffer cb, uint32_t count, const VkFormat* forma
     fk.pass = pass_for(count, fmt, depth_format, nullptr);
     fk.count = n, fk.width = extent.width, fk.height = extent.height;
     VkFramebuffer fb = VK_NULL_HANDLE;
-    if (s_last_fb && std::memcmp(&s_last_fk, &fk, sizeof(FramebufferKey)) == 0) {
+    if (s_last_fb && s_last_fk == fk) {
         fb = s_last_fb;
     } else if (auto it = g_framebuffers.find(fk); it != g_framebuffers.end()) {
         fb = it->second;

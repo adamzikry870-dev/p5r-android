@@ -735,6 +735,7 @@ int vulkan_create_surface(void* instance, void* native_window, uint64_t* surface
 
 namespace nx::nvn {
 void log_recent_passes();  // nvn_renderpass.cpp: the last render passes begun
+void log_recent_commands();  // nvn_draw.cpp: the last replay commands recorded
 }
 
 namespace {
@@ -768,6 +769,7 @@ void crash(int sig, siginfo_t* info, void* uc) {
         nx::backtrace(c);
         nx::log_recent_files();
         nx::nvn::log_recent_passes();
+        nx::nvn::log_recent_commands();
     }
     // Hand the signal to the previous handler, Android's debuggerd: it logs the host backtrace (a tombstone).
     const struct sigaction& prev = g_previous[sig];

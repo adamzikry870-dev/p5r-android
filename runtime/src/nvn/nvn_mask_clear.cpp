@@ -173,7 +173,7 @@ VkPipelineLayout layout() {
 struct Key {
     VkFormat colors[8] = {};
     VkFormat depth = VK_FORMAT_UNDEFINED;
-    uint32_t count = 0, slot = 0, mask = 0;
+    uint32_t count = 0, slot = 0, mask = 0, blend = 0;
 };
 
 VkPipeline pipeline(const Key& key) {
@@ -197,8 +197,23 @@ VkPipeline pipeline(const Key& key) {
     VkPipelineMultisampleStateCreateInfo ms{VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO};
     ms.rasterizationSamples = VK_SAMPLE_COUNT_1_BIT;
     VkPipelineDepthStencilStateCreateInfo ds{VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO};  // all off
+    // A partial colorWriteMask is the state the Adreno 730 driver died on (docs/PATCH-NOTES.md): for the two masks a
+    // blend can express exactly -- alpha only (0x8) and colour only (0x7) -- write all channels and let the blend keep
+    // the others. NX_MASK_CLEAR_WRITEMASK=1: the old write-mask pipeline (bisecting).
     VkPipelineColorBlendAttachmentState att[8]{};  // write masks 0: the other targets are untouched
-    att[key.slot].colorWriteMask = key.mask;
+    att[key.slot].colorWriteMask = key.blend ? 0xF : key.mask;
+    if (key.blend) {
+        VkPipelineColorBlendAttachmentState& b = att[key.slot];
+        b.blendEnable = VK_TRUE;
+        b.colorBlendOp = b.alphaBlendOp = VK_BLEND_OP_ADD;
+        if (key.mask == 0x8) {  // alpha only: keep RGB (dst), write the clear's alpha (src)
+            b.srcColorBlendFactor = VK_BLEND_FACTOR_ZERO, b.dstColorBlendFactor = VK_BLEND_FACTOR_ONE;
+            b.srcAlphaBlendFactor = VK_BLEND_FACTOR_ONE, b.dstAlphaBlendFactor = VK_BLEND_FACTOR_ZERO;
+        } else {  // colour only (0x7): write RGB (src), keep alpha (dst)
+            b.srcColorBlendFactor = VK_BLEND_FACTOR_ONE, b.dstColorBlendFactor = VK_BLEND_FACTOR_ZERO;
+            b.srcAlphaBlendFactor = VK_BLEND_FACTOR_ZERO, b.dstAlphaBlendFactor = VK_BLEND_FACTOR_ONE;
+        }
+    }
     VkPipelineColorBlendStateCreateInfo cb{VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO};
     cb.attachmentCount = key.count;
     cb.pAttachments = att;
@@ -241,9 +256,11 @@ VkPipeline pipeline(const Key& key) {
 bool mask_clear(VkCommandBuffer cb, const Targets& t, uint32_t slot, uint32_t mask, const float rgba[4],
                 const VkRect2D& rect) {
     if (slot >= t.color_count || slot >= 8 || !pass_open_on(t)) return false;
+    static const bool write_mask = std::getenv("NX_MASK_CLEAR_WRITEMASK") != nullptr;
     Key key;
     std::memset(&key, 0, sizeof key);  // compared byte for byte
     key.count = t.color_count, key.slot = slot, key.mask = mask & 0xF;
+    key.blend = !write_mask && (key.mask == 0x8 || key.mask == 0x7);
     for (uint32_t k = 0; k < t.color_count; k++) {  // as draw_call builds its PipelineKey
         GpuImage* img = t.colors[k] ? image_of(t.colors[k]) : nullptr;
         key.colors[k] = img ? view_format(*img, t.views.format[k]) : unused_slot_format();
@@ -255,8 +272,9 @@ bool mask_clear(VkCommandBuffer cb, const Targets& t, uint32_t slot, uint32_t ma
     if (!p) return false;
     static uint64_t count = 0;
     if (++count == 1 || count % 1000 == 0)
-        log("nvn: %llu masked colour clears drawn (this one: target %u, mask %#x, %ux%u at %d,%d)",
-            (unsigned long long)count, slot, mask, rect.extent.width, rect.extent.height, rect.offset.x, rect.offset.y);
+        log("nvn: %llu masked colour clears drawn (this one: target %u, mask %#x, %ux%u at %d,%d, %s)",
+            (unsigned long long)count, slot, mask, rect.extent.width, rect.extent.height, rect.offset.x, rect.offset.y,
+            key.blend ? "blend" : "write mask");
     // The next draw sets its own pipeline, descriptor sets, viewport, scissor and dynamic state (nvn_draw.cpp).
     VkExtent2D pe = pass_extent();
     VkViewport vp{0, 0, float(pe.width), float(pe.height), 0, 1};

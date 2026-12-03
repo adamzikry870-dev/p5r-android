@@ -199,3 +199,10 @@ void trace_compute_once(const ShaderInfo* cs, uint32_t x, uint32_t y, uint32_t z
 void trace_skin(bool indexed, const Cmd& c, const ShaderInfo* vs, const ShaderInfo* fs);
 
 }  // namespace nx::nvn::replay
+
+namespace nx::nvn {
+// nvn_draw.cpp: the last replay commands, for the crash report (a driver crash inside vkEndCommandBuffer names no
+// command, and the render pass log alone does not say what was recorded after the last pass began).
+void trace_cmd(uint32_t kind, uint32_t x, uint32_t y, uint64_t a, uint64_t b);
+void log_recent_commands();
+}  // namespace nx::nvn

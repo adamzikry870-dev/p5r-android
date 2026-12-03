@@ -73,6 +73,29 @@ uint64_t g_pass_ends[8];  // passes ended, by draw_end_rendering reason
 uint64_t g_submit_ns = 0;  // when the submit being replayed started
 VkExtent2D g_pass_extent{};
 
+// The last replay commands, for the crash report (log_recent_commands): a driver crash inside vkEndCommandBuffer names
+// no command, and the render pass log alone does not say what was recorded after the last pass began.
+struct RecentCmd {
+    uint64_t seq;
+    uint32_t kind;  // 1 pass begin, 2 pass end, 3 draw, 4 masked clear, 5 clear attachments
+    uint32_t x, y;
+    uint64_t a, b;
+};
+constexpr uint32_t kRecentCmds = 64;
+RecentCmd g_recent_cmds[kRecentCmds];
+uint64_t g_recent_cmd_seq = 0;
+
+uint64_t hash_prefix(const std::string& h) {  // a shader's hash, first 16 hex digits
+    uint64_t v = 0;
+    for (size_t k = 0; k < 16 && k < h.size(); k++) {
+        const char ch = h[k];
+        const uint32_t d =
+            ch >= '0' && ch <= '9' ? uint32_t(ch - '0') : ch >= 'a' && ch <= 'f' ? uint32_t(ch - 'a' + 10) : 0;
+        v = v << 4 | d;
+    }
+    return v;
+}
+
 // What this submit's command buffer already has bound and set. Vulkan keeps the pipeline, vertex and index buffers
 // and dynamic state of a command buffer across its dynamic-rendering passes, and most draws repeated what the draw
 // before them set (the vertex streams and the viewport of a whole pass): only what differs is recorded. Forgotten
@@ -350,6 +373,7 @@ void begin_rendering(VkCommandBuffer cb, const Targets& t) {
     trace_pass("begin: cleared, fresh", t, cleared, fresh);
     g_pass = t;
     g_pass_extent = extent;
+    trace_cmd(1, t.color_count, dimg ? uint32_t(dimg->format) : 0, t.colors[0], t.depth);
 }
 
 uint64_t g_dump_draws = 0, g_dump_request = 0;
@@ -1461,6 +1485,7 @@ bool draw(VkCommandBuffer cb, const Targets& t, uint32_t mode, bool indexed, con
         if (q) zero_draws_end(cb);
     }
     g_stats.done++;
+    trace_cmd(3, t.color_count, indexed ? 1 : 0, fs ? hash_prefix(fs->hash) : 0, t.colors[0]);
     if (g_pass_draws++ == 0 && (exp_render_pass() & 4)) pass_end_only(cb, 9);  // NX_EXP_RP split: one more store and load
     if (gpu_profile_on())
         gpu_profile_count(0, uint64_t(uint32_t(indexed ? c.i[0] : c.i[1])) * uint64_t(std::max(1, c.i[3])));
@@ -1490,6 +1515,34 @@ bool draw(VkCommandBuffer cb, const Targets& t, uint32_t mode, bool indexed, con
 }
 
 }  // namespace
+
+void trace_cmd(uint32_t kind, uint32_t x, uint32_t y, uint64_t a, uint64_t b) {
+    RecentCmd& r = g_recent_cmds[g_recent_cmd_seq % kRecentCmds];
+    r = {++g_recent_cmd_seq, kind, x, y, a, b};
+}
+
+void log_recent_commands() {
+    if (!g_recent_cmd_seq) return;
+    log("  last replay commands (newest last; 1 pass begin, 2 pass end, 3 draw, 4 masked clear, 5 clear attachments):");
+    for (uint32_t k = 0; k < kRecentCmds; k++) {
+        const RecentCmd& r = g_recent_cmds[(g_recent_cmd_seq + k) % kRecentCmds];
+        if (!r.seq) continue;
+        switch (r.kind) {
+            case 1:
+                log("    #%llu pass begin: %u slots, depth %u, colour0 %llx, depth %llx", (unsigned long long)r.seq, r.x,
+                    r.y, (unsigned long long)r.a, (unsigned long long)r.b);
+                break;
+            case 2: log("    #%llu pass end: reason %u", (unsigned long long)r.seq, r.x); break;
+            case 3:
+                log("    #%llu draw: %u slots, %s, fs %016llx, colour0 %llx", (unsigned long long)r.seq, r.x,
+                    r.y ? "indexed" : "arrays", (unsigned long long)r.a, (unsigned long long)r.b);
+                break;
+            case 4: log("    #%llu masked clear: slot %u, mask %#x", (unsigned long long)r.seq, r.x, r.y); break;
+            case 5: log("    #%llu clear attachments: slot %u, mask %#x", (unsigned long long)r.seq, r.x, r.y); break;
+            default: break;
+        }
+    }
+}
 
 // A game that knows nobody reads its linear targets for a while pauses their copies (P5R: during films, whose
 // screen hides the 3D its culling serves; ~1.5 ms of the render thread per frame on the Adreno 610).
@@ -1651,6 +1704,7 @@ void pass_end_only(VkCommandBuffer cb, int reason) {
     g_last_compute_pipeline = VK_NULL_HANDLE;
     if (!g_rendering) return;
     g_pass_ends[reason & 7]++, trace_pass("end: reason", g_pass, uint32_t(reason), 0);
+    trace_cmd(2, uint32_t(reason), 0, 0, 0);
     if (g_render_pass)
         p_vkCmdEndRenderPass(cb);
     else

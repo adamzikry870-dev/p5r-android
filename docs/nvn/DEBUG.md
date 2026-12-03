@@ -3,6 +3,11 @@
 The tools used to take Wonder from "frames presented but black" to the title screen, and what each bug looked like.
 Everything below is switched on with environment variables on the normal build: no rebuild needed.
 
+> **Crash in an anime cutscene on Adreno 730 (`vkEndCommandBuffer`)?** Start with
+> [CRASH-P5R-ADRENO730.md](../CRASH-P5R-ADRENO730.md): symptom, symbolization recipe, the `config.txt` bisect matrix,
+> and the patch that changed the masked-clear pipeline ([PATCH-NOTES.md](../PATCH-NOTES.md)).
+
+
 ## Environment variables
 
 They are listed in [SWITCHES.md](SWITCHES.md).

@@ -451,6 +451,7 @@ void draw_clear(VkCommandBuffer cb, const Targets& t, const Cmd& c) {
     }
     if (masked && mask_clear(cb, t, c.n, c.mask & 0xF, c.f, rect)) {
         pass_mark_written(1u << c.n);
+        trace_cmd(4, c.n, c.mask & 0xF, 0, 0);
         return;
     }
     g_mask_fallback += masked;
@@ -458,6 +459,7 @@ void draw_clear(VkCommandBuffer cb, const Targets& t, const Cmd& c) {
     replay::trace_pass("clear in pass: slot, mask | bound channel mask << 8", t, color ? c.n : 8,
                        c.mask | (color ? uint32_t(replay::g_state.mask.mask[c.n]) << 8 : 0));
     p_vkCmdClearAttachments(cb, 1, &a, 1, &r);
+    trace_cmd(5, color ? c.n : 8, c.mask, 0, 0);
     pass_mark_written(color ? 1u << c.n : 1u << 8);  // a later draw sampling it needs a fresh pass
 }
 
