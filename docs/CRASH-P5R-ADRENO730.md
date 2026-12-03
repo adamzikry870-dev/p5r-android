@@ -155,7 +155,25 @@ ship).
 
 ---
 
-## 7. Files that matter
+## 7. Building and installing
+
+- CI: `.github/workflows/build-p5r-android.yml`, on push to `main` and `workflow_dispatch`. A push from a
+  scripted/automated session may not create a run; dispatch it explicitly with
+  `POST /repos/<owner>/p5r-android/actions/workflows/build-p5r-android.yml/dispatches` and `{"ref":"main"}`.
+- Artifacts: **`p5r-apk-nce`** (`private/p5r/apk_nce/p5r.apk`) and **`p5r-libp5r-unstripped`**
+  (`private/p5r/ba_nce/libp5r.so`). Keep the unstripped lib from the *same run*: it is what maps the crash's
+  offsets (section 3).
+- **Signing:** the workflow uses the `P5R_KEYSTORE_*` secrets if they are set; otherwise it generates a **fresh
+  debug keystore on every run**. A fresh key means the APK will not install over an earlier build
+  (`INSTALL_FAILED_UPDATE_INCOMPATIBLE`). Uninstall first with `adb uninstall io.github.p5rrecomp`; the game data
+  in `/storage/emulated/0/Persona 5 Royal/` lives outside the app and stays. To make builds install over each
+  other, set `P5R_KEYSTORE_BASE64`, `P5R_KEYSTORE_PASSWORD`, `P5R_KEY_ALIAS` and `P5R_KEY_PASSWORD` once as
+  repository secrets.
+- A full build is roughly 5 minutes on the runner (dependencies ~2, APK ~1).
+
+---
+
+## 8. Files that matter
 
 | File | What |
 |---|---|
